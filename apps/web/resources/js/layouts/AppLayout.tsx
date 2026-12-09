@@ -13,6 +13,7 @@ interface NavItem {
 const navItems: NavItem[] = [
     { label: 'Dashboard', href: '/' },
     { label: 'Accounts', href: '/accounts' },
+    { label: 'Transactions', href: '/transactions' },
     { label: 'Members', href: '/members' },
 ];
 

@@ -1,4 +1,4 @@
-import { Head, usePage } from '@inertiajs/react';
+import { Head, Link, usePage } from '@inertiajs/react';
 
 import Badge from '@/components/ui/Badge';
 import Card from '@/components/ui/Card';
@@ -22,8 +22,20 @@ export default function Dashboard() {
                         <Badge tone="info">Coming soon</Badge>
                     </div>
                     <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-muted">
-                        <li>Link your bank accounts with Plaid.</li>
-                        <li>Review and categorize your transactions.</li>
+                        <li>
+                            Link your bank accounts with Plaid on{' '}
+                            <Link href="/accounts" className="text-secondary hover:underline">
+                                Accounts
+                            </Link>
+                            .
+                        </li>
+                        <li>
+                            Review your imported{' '}
+                            <Link href="/transactions" className="text-secondary hover:underline">
+                                Transactions
+                            </Link>
+                            .
+                        </li>
                         <li>Set monthly spend goals per category.</li>
                     </ul>
                 </Card>

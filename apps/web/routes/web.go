@@ -20,6 +20,7 @@ import (
 	"app/handlers/plaiditems"
 	"app/handlers/reconnections"
 	"app/handlers/sessions"
+	"app/handlers/transactions"
 )
 
 func Web(route *routing.Router, cfg *config.Config) {
@@ -42,6 +43,8 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 		route.Get("/accounts", accounts.Index).Name("accounts")
 		route.Patch("/accounts/{account}/hidden", hiddenaccounts.Update).Name("accounts.hidden")
+
+		route.Get("/transactions", transactions.Index).Name("transactions")
 
 		route.Post("/plaid/link-token", linktokens.Store).Name("plaid.link-token")
 		route.Post("/plaid/items", plaiditems.Store).Name("plaid.items.store")
