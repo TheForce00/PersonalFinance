@@ -2,7 +2,6 @@ package feature_test
 
 import (
 	"testing"
-	"time"
 
 	"go.laravel.com/cache"
 	"go.laravel.com/laraveltest"
@@ -64,7 +63,7 @@ func TestScheduleRunsPlaidSyncEveryFourHoursWithoutOverlapping(t *testing.T) {
 	s := schedule.New(schedule.Config{Cache: cache.New(cache.NewMemoryStore(), "")})
 	commands.Schedule(client.Context(), s)
 
-	tasks, err := s.List(client.Context(), time.Now())
+	tasks, err := s.List(client.Context(), client.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
