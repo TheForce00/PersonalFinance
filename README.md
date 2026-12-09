@@ -47,7 +47,7 @@ In another terminal:
 
 ```shell
 laravel schedule:work         # runs scheduled tasks (e.g. Plaid sync) every minute
-laravel user:create           # create the first account (added with authentication)
+laravel user:create           # create the first account and its user group (prompts for anything not passed as --name/--email/--password)
 ```
 
 Tests: `go test ./...` (SQLite in memory). Front end checks: `npm run check` and

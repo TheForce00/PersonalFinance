@@ -6,9 +6,40 @@
 
 @source inline("flex items-center justify-between gap-1 rounded-md border border-gray-200 border-gray-300 border-gray-900 bg-gray-900 hover:bg-gray-50 px-3 py-1.5 text-sm text-white text-gray-400 text-gray-700");
 
+/* Temporary dark theme until a formal design: green is the primary accent,
+   blue the secondary. Components use these tokens (bg-surface, text-muted,
+   bg-primary, ...) rather than raw palette colors. */
 @theme {
     --font-sans:
-        'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
+        ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
         'Segoe UI Symbol', 'Noto Color Emoji';
-    --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
+
+    --color-background: #0b1015;
+    --color-surface: #121a22;
+    --color-surface-raised: #1a242e;
+    --color-border: #26323e;
+    --color-foreground: #e6edf3;
+    --color-muted: #8b98a5;
+
+    --color-primary: #22c55e;
+    --color-primary-hover: #16a34a;
+    --color-primary-foreground: #04120a;
+
+    --color-secondary: #3b82f6;
+    --color-secondary-hover: #2563eb;
+    --color-secondary-foreground: #ffffff;
+
+    --color-danger: #ef4444;
+    --color-danger-hover: #dc2626;
+    --color-danger-foreground: #ffffff;
+}
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+    color-scheme: dark;
+}
+
+body {
+    @apply bg-background text-foreground;
 }
