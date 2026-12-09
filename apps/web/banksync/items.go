@@ -156,10 +156,31 @@ func refresh(ctx context.Context, item *models.PlaidItem) error {
 
 // SaveAccounts upserts the item's accounts on their Plaid account_id. New
 // accounts belong to the item's group and to the user who linked it; an
-// existing account keeps its owner and its hidden flag.
+// existing account keeps its owner and its hidden flag. An account_id that
+// belongs to another item is skipped, so an account never changes item or
+// group.
 func SaveAccounts(ctx context.Context, item *models.PlaidItem, accounts []plaid.Account) error {
+	ids := make([]string, 0, len(accounts))
+	for _, account := range accounts {
+		ids = append(ids, account.AccountID)
+	}
+	existing, err := model.Query[models.Account]().WhereIn("plaid_account_id", ids).Get(ctx)
+	if err != nil {
+		return err
+	}
+	taken := map[string]bool{}
+	for _, account := range existing {
+		if account.PlaidItemID == nil || *account.PlaidItemID != item.ID {
+			slog.WarnContext(ctx, "skipping a Plaid account that belongs to another item", "plaid_item_id", item.ID, "plaid_account_id", *account.PlaidAccountID)
+			taken[*account.PlaidAccountID] = true
+		}
+	}
+
 	rows := make([]models.Account, 0, len(accounts))
 	for _, account := range accounts {
+		if taken[account.AccountID] {
+			continue
+		}
 		rows = append(rows, models.Account{
 			UserGroupID:      item.UserGroupID,
 			UserID:           item.UserID,
@@ -178,7 +199,7 @@ func SaveAccounts(ctx context.Context, item *models.PlaidItem, accounts []plaid.
 		})
 	}
 
-	_, err := model.Upsert(ctx, rows, []string{"plaid_account_id"},
+	_, err = model.Upsert(ctx, rows, []string{"plaid_account_id"},
 		"name", "official_name", "mask", "type", "subtype",
 		"current_balance", "available_balance", "credit_limit", "iso_currency_code")
 
