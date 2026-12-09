@@ -133,7 +133,7 @@ func TestMembersPageRequiresAuth(t *testing.T) {
 }
 
 func TestCreateInvitationShowsLinkOnce(t *testing.T) {
-	client := tests.New(t).Freeze()
+	client := tests.New(t).FreezeSecond()
 	owner, group := createOwner(t, client)
 
 	link := client.ActingAs(&owner).From("/members").Post("/invitations", url.Values{"email": {spouseEmail}}).
