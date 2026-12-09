@@ -5,6 +5,7 @@ import PlaidLinkButton from '@/components/PlaidLinkButton';
 import Badge, { type BadgeTone } from '@/components/ui/Badge';
 import Button from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
+import { money } from '@/lib/format';
 import { showToast } from '@/lib/toast';
 
 type ItemStatus = 'active' | 'login_required' | 'error' | 'removed';
@@ -30,15 +31,23 @@ interface Item {
     environment: string;
     status: ItemStatus;
     update_status: string;
+    /** Plaid error code of the last failure, such as ITEM_LOGIN_REQUIRED; null when none. */
+    last_error: string | null;
     /** Advisory Plaid webhook code, such as PENDING_EXPIRATION; null when none. */
     warning: string | null;
     last_synced_at: string | null;
     accounts: Account[];
 }
 
+interface Institution {
+    id: string;
+    name: string;
+}
+
 interface Props {
     items: Item[];
-    linked_institution_ids: string[];
+    /** Banks with a live connection in the current Plaid environment. */
+    linked_institutions: Institution[];
     /** "sandbox" or "production"; "" when PLAID_ENV is invalid. */
     plaid_env: string;
     slots: { used: number; limit: number };
@@ -59,25 +68,60 @@ const updateStatuses: Record<string, string> = {
     HISTORICAL_UPDATE_COMPLETE: 'Full history imported',
 };
 
-const renewSoon = {
+interface Warning {
+    label: string;
+    text: string;
+    /** Shown only where the Reconnect button is. */
+    action?: string;
+}
+
+const renewSoon: Warning = {
     label: 'Renew soon',
-    text: 'This connection will need to be renewed soon. Use Reconnect to keep it syncing.',
+    text: 'This connection will need to be renewed soon.',
+    action: 'Use Reconnect to keep it syncing.',
 };
 
-const warnings: Record<string, { label: string; text: string }> = {
+const warnings: Record<string, Warning> = {
     PENDING_EXPIRATION: renewSoon,
     PENDING_DISCONNECT: renewSoon,
     USER_ACCOUNT_REVOKED: { label: 'Account revoked', text: "One account's access was revoked at the bank." },
 };
 
-const envNames: Record<string, string> = { sandbox: 'Sandbox', production: 'Production' };
+/** The Plaid error codes the app records, in words. */
+const errorTexts: Record<string, string> = {
+    ITEM_LOGIN_REQUIRED: 'The bank needs you to sign in again.',
+    INSTITUTION_DOWN: "The bank's systems are down right now.",
+    INSTITUTION_NOT_RESPONDING: "The bank isn't responding right now.",
+    INSTITUTION_NO_LONGER_SUPPORTED: 'Plaid no longer supports this bank.',
+    INVALID_ACCESS_TOKEN: 'Plaid no longer accepts this connection.',
+    ITEM_NOT_FOUND: "Plaid can't find this connection.",
+    ITEM_LOCKED: 'The bank locked this login after too many attempts.',
+    USER_PERMISSION_REVOKED: 'Access to this bank was revoked.',
+    ACCESS_NOT_GRANTED: "The bank didn't share the accounts.",
+    NO_ACCOUNTS: 'Plaid found no accounts at this bank.',
+};
 
-function money(amount: string | null, currency: string) {
-    if (amount === null) {
-        return '—';
+function errorText(item: Item) {
+    const code = item.last_error;
+    if (!code) {
+        return item.status === 'login_required'
+            ? errorTexts.ITEM_LOGIN_REQUIRED
+            : 'Plaid reported a problem with this connection.';
+    }
+    if (code.startsWith('HTTP ')) {
+        return `Plaid couldn't be reached (${code}).`;
     }
 
-    return new Intl.NumberFormat(undefined, { style: 'currency', currency: currency || 'USD' }).format(Number(amount));
+    return errorTexts[code] ?? `Plaid reported ${code}.`;
+}
+
+const envNames: Record<string, string> = { sandbox: 'Sandbox', production: 'Production' };
+
+/** Posts like router.post, and settles once the visit is over. */
+function postAndWait(url: string, data: Record<string, string> = {}) {
+    return new Promise<void>((resolve) => {
+        router.post(url, data, { preserveScroll: true, onFinish: () => resolve() });
+    });
 }
 
 function lastSynced(value: string | null) {
@@ -105,19 +149,26 @@ function EnvBadge({ env }: { env: string }) {
     return <Badge tone={env === 'production' ? 'success' : 'info'}>{envNames[env]}</Badge>;
 }
 
-export default function AccountsIndex({ items, linked_institution_ids, plaid_env, slots }: Props) {
+export default function AccountsIndex({ items, linked_institutions, plaid_env, slots }: Props) {
     const production = plaid_env === 'production';
     const slotsLeft = slots.used < slots.limit;
 
-    const confirmSlot = () =>
-        !production ||
-        confirm(
-            `This permanently uses 1 of your ${slots.limit} Plaid Trial connections (${slots.used} used). Continue?`,
-        );
+    // Lists the banks already linked before Link can create a (paid) duplicate.
+    const confirmSlot = () => {
+        if (!production) {
+            return true;
+        }
+        let message = `This permanently uses 1 of your ${slots.limit} Plaid Trial connections (${slots.used} used).`;
+        if (linked_institutions.length > 0) {
+            message += ` Already linked: ${linked_institutions.map((linked) => linked.name).join(', ')}.`;
+        }
+
+        return confirm(`${message} Continue?`);
+    };
 
     const saveLink = (publicToken: string, metadata: PlaidLinkOnSuccessMetadata) => {
         const institution = metadata.institution;
-        if (institution && linked_institution_ids.includes(institution.institution_id)) {
+        if (institution && linked_institutions.some((linked) => linked.id === institution.institution_id)) {
             const again = confirm(
                 `${institution.name} is already linked. Saving this adds a second connection to the same bank. Continue?`,
             );
@@ -128,15 +179,11 @@ export default function AccountsIndex({ items, linked_institution_ids, plaid_env
             }
         }
 
-        router.post(
-            '/plaid/items',
-            {
-                public_token: publicToken,
-                institution_id: institution?.institution_id ?? '',
-                institution_name: institution?.name ?? '',
-            },
-            { preserveScroll: true },
-        );
+        return postAndWait('/plaid/items', {
+            public_token: publicToken,
+            institution_id: institution?.institution_id ?? '',
+            institution_name: institution?.name ?? '',
+        });
     };
 
     const linkButton = (
@@ -196,8 +243,12 @@ function ItemCard({ item, appEnv, production, slots }: ItemCardProps) {
     // Its access token only works against the environment it was linked in.
     const otherEnv = item.environment !== appEnv;
     const status = statuses[item.status] ?? { label: item.status, tone: 'neutral' };
+    const active = item.status === 'active';
     const warning = item.warning ? (warnings[item.warning] ?? { label: 'Warning', text: item.warning }) : null;
-    const canReconnect = item.status === 'login_required' || (item.status === 'active' && warning !== null);
+    // Only items of the current environment have buttons; update mode can
+    // fix a sign-in, an error, or a warning.
+    const canReconnect = !removed && !otherEnv && (!active || warning !== null);
+    const problem = !removed && (!active || item.last_error) ? errorText(item) : null;
     const path = `/plaid/items/${item.id}`;
 
     const sync = () => router.post(`${path}/sync`, {}, { preserveScroll: true });
@@ -227,7 +278,18 @@ function ItemCard({ item, appEnv, production, slots }: ItemCardProps) {
                         {' · '}
                         {updateStatuses[item.update_status] ?? item.update_status}
                     </p>
-                    {warning && !removed && <p className="mt-1 text-sm text-secondary">{warning.text}</p>}
+                    {problem && (
+                        <p className="mt-1 text-sm text-danger">
+                            {active ? `Last sync failed: ${problem}` : problem}
+                            {canReconnect && !active && ' Use Reconnect to fix it.'}
+                        </p>
+                    )}
+                    {warning && !removed && (
+                        <p className="mt-1 text-sm text-secondary">
+                            {warning.text}
+                            {canReconnect && warning.action && ` ${warning.action}`}
+                        </p>
+                    )}
                     {otherEnv && (
                         <p className="mt-1 text-sm text-muted">
                             Linked in {envNames[item.environment] ?? item.environment}. Switch PLAID_ENV to manage it.
@@ -240,15 +302,17 @@ function ItemCard({ item, appEnv, production, slots }: ItemCardProps) {
                         {canReconnect && (
                             <PlaidLinkButton
                                 tokenUrl={`${path}/link-token`}
-                                onSuccess={() => router.post(`${path}/reconnected`, {}, { preserveScroll: true })}
+                                onSuccess={() => postAndWait(`${path}/reconnected`)}
                                 className="px-3 py-1.5"
                             >
                                 Reconnect
                             </PlaidLinkButton>
                         )}
-                        <Button variant="secondary" className="px-3 py-1.5" onClick={sync}>
-                            Sync now
-                        </Button>
+                        {active && (
+                            <Button variant="secondary" className="px-3 py-1.5" onClick={sync}>
+                                Sync now
+                            </Button>
+                        )}
                         <Button variant="danger" className="px-3 py-1.5" onClick={remove}>
                             Remove
                         </Button>

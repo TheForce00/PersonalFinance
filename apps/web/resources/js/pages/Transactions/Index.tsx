@@ -3,6 +3,7 @@ import { Head, Link } from '@inertiajs/react';
 import Badge from '@/components/ui/Badge';
 import { buttonClasses } from '@/components/ui/Button';
 import Card from '@/components/ui/Card';
+import { money } from '@/lib/format';
 
 interface Transaction {
     id: string;
@@ -33,11 +34,9 @@ interface Props {
 }
 
 /** Money out shows as a plain amount, money in with a minus sign. */
-function money(amount: string, currency: string) {
+function plaidAmount(amount: string, currency: string) {
     const value = Number(amount);
-    const formatted = new Intl.NumberFormat(undefined, { style: 'currency', currency: currency || 'USD' }).format(
-        Math.abs(value),
-    );
+    const formatted = money(Math.abs(value), currency);
 
     return value < 0 ? `−${formatted}` : formatted;
 }
@@ -57,7 +56,7 @@ function Amount({ tx }: { tx: Transaction }) {
 
     return (
         <span className={['tabular-nums', inflow ? 'text-primary' : 'text-foreground'].join(' ')}>
-            {money(tx.amount, tx.iso_currency_code)}
+            {plaidAmount(tx.amount, tx.iso_currency_code)}
         </span>
     );
 }

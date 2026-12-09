@@ -10,7 +10,12 @@ interface Props {
     tokenUrl: string;
     /** Runs before the link token is requested; return false to stop. */
     beforeOpen?: () => boolean;
-    onSuccess: (publicToken: string, metadata: PlaidLinkOnSuccessMetadata) => void;
+    /**
+     * Saves what Link returned. Return a promise that settles once the save
+     * request finishes, and the button stays busy until then, so a second
+     * click can't save (and, in production, pay for) the same link twice.
+     */
+    onSuccess: (publicToken: string, metadata: PlaidLinkOnSuccessMetadata) => void | Promise<void>;
     variant?: ButtonVariant;
     className?: string;
     disabled?: boolean;
@@ -62,6 +67,7 @@ export default function PlaidLinkButton({
     children,
 }: Props) {
     const [token, setToken] = useState<string | null>(null);
+    const [saving, setSaving] = useState(false);
     const request = useHttp<Record<string, never>, LinkTokenResponse>({});
 
     const { open, ready } = usePlaidLink({
@@ -69,8 +75,13 @@ export default function PlaidLinkButton({
         cspNonce: cspNonce(),
         onSuccess: (publicToken, metadata) => {
             setToken(null);
-            if (publicToken) {
-                onSuccess(publicToken, metadata);
+            if (!publicToken) {
+                return;
+            }
+            const saved = onSuccess(publicToken, metadata);
+            if (saved) {
+                setSaving(true);
+                void saved.finally(() => setSaving(false));
             }
         },
         onExit: (error) => {
@@ -108,11 +119,11 @@ export default function PlaidLinkButton({
             });
     };
 
-    const busy = request.processing || token !== null;
+    const busy = request.processing || token !== null || saving;
 
     return (
         <Button variant={variant} className={className} onClick={start} disabled={disabled || busy} aria-busy={busy}>
-            {busy ? 'Opening Plaid…' : children}
+            {saving ? 'Saving…' : busy ? 'Opening Plaid…' : children}
         </Button>
     );
 }
