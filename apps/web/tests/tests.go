@@ -20,11 +20,18 @@ func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 			"INERTIA_SSR":          "false",
 			"MAIL_MAILER":          "log",
 			"OTEL_SDK_DISABLED":    "true",
-			"QUEUE_CONNECTION":     "sync",
-			"SEARCH_ENGINE":        "database",
-			"SESSION_DRIVER":       "memory",
-			"SMS_SENDER":           "log",
-			"WORKFLOW_STORE":       "memory",
+			// Invented credentials, so tests never use the developer's .env
+			// values and a request that escapes a fake can't authenticate.
+			"PLAID_ENV":               "sandbox",
+			"PLAID_CLIENT_ID":         "test-client-id",
+			"PLAID_SANDBOX_SECRET":    "test-sandbox-secret",
+			"PLAID_PRODUCTION_SECRET": "test-production-secret",
+			"PLAID_WEBHOOK_URL":       "",
+			"QUEUE_CONNECTION":        "sync",
+			"SEARCH_ENGINE":           "database",
+			"SESSION_DRIVER":          "memory",
+			"SMS_SENDER":              "log",
+			"WORKFLOW_STORE":          "memory",
 		}),
 		laraveltest.RefreshDatabase,
 	}, with...)
