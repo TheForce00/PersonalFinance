@@ -9,4 +9,8 @@ var All = []db.Migration{
 	{Name: "2026_12_09_141615_create_user_groups_table", Run: createUserGroupsTable},
 	{Name: "2026_12_09_141618_create_user_group_members_table", Run: createUserGroupMembersTable},
 	{Name: "2026_12_09_142941_create_invitations_table", Run: createInvitationsTable},
+	{Name: "2026_12_09_145022_create_plaid_items_table", Run: createPlaidItemsTable},
+	{Name: "2026_12_09_145027_create_accounts_table", Run: createAccountsTable},
+	{Name: "2026_12_09_145030_create_categories_table", Run: createCategoriesTable},
+	{Name: "2026_12_09_145033_create_transactions_table", Run: createTransactionsTable},
 }
