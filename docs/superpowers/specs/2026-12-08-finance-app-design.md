@@ -330,12 +330,12 @@ already-categorized transactions; each rule has an explicit "re-apply" action, a
 
 ### Webhooks
 
-`POST /webhooks/plaid` (no session/CSRF; verified with Plaid's `Plaid-Verification`
+`POST /api/webhooks/plaid` (no session/CSRF; verified with Plaid's `Plaid-Verification`
 JWT via `/webhook_verification_key/get`). Handles `SYNC_UPDATES_AVAILABLE` → dispatch
 `SyncItem`; `ITEM` `ERROR`/`PENDING_EXPIRATION`/`USER_PERMISSION_REVOKED` → update item
 status. Webhook URL is passed in `/link/token/create` only when `PLAID_WEBHOOK_URL` is
 set. Locally there is none, so polling covers it. Planned exposure: app on the tailnet
-(`tailscale serve`), only `/webhooks/plaid` public via Funnel.
+(`tailscale serve`), only `/api/webhooks/plaid` public via Funnel.
 
 ### Sync
 

@@ -72,7 +72,7 @@ PayPal, Chime, Discover; Plaid possibly limited to Sullivan Bank depending on Tr
 ## Deployment
 
 - [ ] Run on the Proxmox server (container/VM)
-- [ ] Tailscale: app on tailnet via `tailscale serve`; only `/webhooks/plaid` public via Funnel
+- [ ] Tailscale: app on tailnet via `tailscale serve`; only `/api/webhooks/plaid` public via Funnel
 - [ ] Switch Plaid to webhooks (set `PLAID_WEBHOOK_URL`), keep polling as fallback
 - [ ] Postgres instead of SQLite
 - [ ] Docker setup (dev container and/or production image)

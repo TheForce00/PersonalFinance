@@ -43,6 +43,8 @@ type Client struct {
 	// err is why the client can't send requests, reported at call time so the
 	// app still boots without Plaid credentials.
 	err error
+
+	webhookKeys webhookKeys
 }
 
 // NewClient returns a client for cfg. Missing or invalid settings don't fail
