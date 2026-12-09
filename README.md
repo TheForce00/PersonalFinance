@@ -48,12 +48,18 @@ chmod 600 storage/database.sqlite
 laravel user:create           # your account and its user group; prompts for name, email and password
 ```
 
-Every time:
+Every time, in one terminal:
 
 ```shell
 cd apps/web
 laravel dev                   # web server (http://localhost:8000), queue worker and Vite
-laravel schedule:work         # second terminal: runs scheduled tasks (Plaid sync every 4 hours)
+```
+
+and in a second terminal:
+
+```shell
+cd apps/web
+laravel schedule:work         # runs scheduled tasks (Plaid sync every 4 hours)
 ```
 
 After pulling new commits, run `laravel migrate` (and `npm install` if
@@ -62,8 +68,13 @@ After pulling new commits, run `laravel migrate` (and `npm install` if
 Tests: `go vet ./... && go test ./...` (SQLite in memory). Front end checks:
 `npm run check` and `npm run build`.
 
-Admin command: `laravel plaid:sync [--item=<id>]` syncs Plaid items right away, without
-the queue, and prints what changed.
+Admin commands:
+
+- `laravel plaid:sync [--item=<id>]` syncs Plaid items right away, without the queue,
+  and prints what changed.
+- `laravel plaid:sandbox-reset-login --item=<id>` makes a Sandbox item require a new
+  login, to try **Reconnect**. It refuses to run unless both `PLAID_ENV` and the item
+  are Sandbox.
 
 ### Back up `APP_KEY`
 
@@ -98,9 +109,10 @@ To try the app in Sandbox (`PLAID_ENV=sandbox`, the default):
    transactions appear on **Transactions** within seconds (Sandbox reports the full
    history at once).
 5. **Sync now** queues another sync. To try **Reconnect**, put the item into
-   `ITEM_LOGIN_REQUIRED` with Plaid's
-   [`/sandbox/item/reset_login`](https://plaid.com/docs/api/sandbox/#sandboxitemreset_login),
-   run a sync (`laravel plaid:sync`), then click **Reconnect** and enter `pass_good`.
+   `ITEM_LOGIN_REQUIRED` with `laravel plaid:sandbox-reset-login --item=<id>` (list the IDs
+   with `sqlite3 storage/database.sqlite "select id, institution_name from plaid_items"`),
+   click **Sync now** (or run `laravel plaid:sync`) so the card shows **Sign-in needed**,
+   then click **Reconnect** and enter `pass_good`.
 
 ### Webhooks
 
