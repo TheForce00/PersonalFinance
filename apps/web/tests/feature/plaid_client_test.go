@@ -580,3 +580,27 @@ func assertDecimal(t *testing.T, name string, got interface{ String() string }, 
 		t.Errorf("%s = %v, want %s", name, got, want)
 	}
 }
+
+func TestSandboxResetLogin(t *testing.T) {
+	fake, client, p := newPlaid(t, nil)
+	fake.Respond("sandbox.plaid.com/sandbox/item/reset_login", httpclienttest.JSON(map[string]any{"reset_login": true, "request_id": "r"}))
+
+	if err := p.SandboxResetLogin(client.Context(), testAccessToken); err != nil {
+		t.Fatal(err)
+	}
+
+	fake.AssertSentCount(1)
+	fake.AssertSent(func(req *httpclienttest.Request) bool {
+		return req.URL == "https://sandbox.plaid.com/sandbox/item/reset_login" && req.Data()["access_token"] == testAccessToken
+	})
+}
+
+func TestSandboxResetLoginRefusesOutsideSandbox(t *testing.T) {
+	fake, client, p := newPlaid(t, map[string]string{"PLAID_ENV": "production"})
+
+	if err := p.SandboxResetLogin(client.Context(), testAccessToken); !errors.Is(err, plaid.ErrNotSandbox) {
+		t.Errorf("err = %v, want ErrNotSandbox", err)
+	}
+
+	fake.AssertNothingSent()
+}
