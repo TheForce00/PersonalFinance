@@ -1,0 +1,18 @@
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+
+# Local databases
+*.sqlite
+*.sqlite-*
+
+# Dependencies
+node_modules/
+
+# OS files
+.DS_Store
+
+# Build output
+/apps/web/app
+/apps/web/public/build/
