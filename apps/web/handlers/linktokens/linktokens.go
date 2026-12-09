@@ -5,6 +5,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/banksync"
+	"app/handlers/plaidhttp"
 	"app/models"
 	"app/plaid"
 	"app/services"
@@ -27,7 +28,7 @@ func Store(r *web.Request) *web.Response {
 
 	token, err := client.CreateLinkToken(r, plaid.LinkTokenRequest{UserID: models.CurrentUser(r).ID.String()})
 	if err != nil {
-		return web.Fail(banksync.HTTPError(r, err))
+		return web.Fail(plaidhttp.Error(r, err))
 	}
 
 	return web.JSON(map[string]string{"link_token": token})

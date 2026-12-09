@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"fmt"
 	"log/slog"
 	"strings"
 	"uuid"
@@ -74,18 +73,7 @@ func (cmd *SyncPlaid) items(ctx context.Context, c *console.Console) ([]models.P
 		return model.Query[models.PlaidItem]().OrderBy("created_at").OrderBy("id").Get(ctx)
 	}
 
-	id, err := uuid.Parse(cmd.item)
-	if err != nil {
-		c.Errorf("--item %s is not a valid item ID.", cmd.item)
-
-		return nil, console.Exit(1)
-	}
-	item, err := model.Find[models.PlaidItem](ctx, id)
-	if db.IsNotFound(err) {
-		c.Errorf("No Plaid item has the ID %s.", cmd.item)
-
-		return nil, console.Exit(1)
-	}
+	item, err := findPlaidItem(ctx, c, cmd.item)
 	if err != nil {
 		return nil, err
 	}
@@ -93,17 +81,35 @@ func (cmd *SyncPlaid) items(ctx context.Context, c *console.Console) ([]models.P
 	return []models.PlaidItem{item}, nil
 }
 
+// findPlaidItem finds the item an --item flag names, in any user group. A
+// malformed or unknown ID prints an error and exits with status 1.
+func findPlaidItem(ctx context.Context, c *console.Console, value string) (models.PlaidItem, error) {
+	id, err := uuid.Parse(value)
+	if err != nil {
+		c.Errorf("--item %s is not a valid item ID.", value)
+
+		return models.PlaidItem{}, console.Exit(1)
+	}
+	item, err := model.Find[models.PlaidItem](ctx, id)
+	if db.IsNotFound(err) {
+		c.Errorf("No Plaid item has the ID %s.", value)
+
+		return models.PlaidItem{}, console.Exit(1)
+	}
+
+	return item, err
+}
+
 // syncPlaidItem syncs one item and prints what happened, reporting false
 // when the sync failed.
 func syncPlaidItem(ctx context.Context, c *console.Console, item models.PlaidItem, env string) bool {
 	name := item.InstitutionName
-	switch {
-	case item.Environment != env:
-		c.Linef("%s: skipped (linked in %s, PLAID_ENV is %s)", name, item.Environment, env)
-
-		return true
-	case item.Status != models.ItemActive:
-		c.Linef("%s: skipped (status %s)", name, item.Status)
+	if err := banksync.CanSync(ctx, &item); err != nil {
+		if _, ok := errors.AsType[*banksync.OtherEnvironmentError](err); ok {
+			c.Linef("%s: skipped (linked in %s, PLAID_ENV is %s)", name, item.Environment, env)
+		} else {
+			c.Linef("%s: skipped (status %s)", name, item.Status)
+		}
 
 		return true
 	}
@@ -132,12 +138,8 @@ func syncPlaidItem(ctx context.Context, c *console.Console, item models.PlaidIte
 // syncFailure describes a failed sync safely: a Plaid error by its type and
 // code only, anything else by banksync.Message, with the cause logged.
 func syncFailure(ctx context.Context, itemID uuid.UUID, err error) string {
-	plaidErr, ok := errors.AsType[*plaid.Error](err)
-	switch {
-	case ok && plaidErr.Code != "":
-		return strings.TrimSpace(plaidErr.Type + " " + plaidErr.Code)
-	case ok:
-		return fmt.Sprintf("HTTP %d", plaidErr.Status)
+	if plaidErr, ok := errors.AsType[*plaid.Error](err); ok {
+		return strings.TrimSpace(plaidErr.Type + " " + plaidErr.CodeOrStatus())
 	}
 
 	slog.ErrorContext(ctx, "a Plaid item's sync failed", "plaid_item_id", itemID, "error", err)

@@ -54,6 +54,16 @@ func (e *Error) Error() string {
 	return text
 }
 
+// CodeOrStatus returns the error's Plaid error_code, or "HTTP <status>" for a
+// response that carried none, such as a proxy's error page.
+func (e *Error) CodeOrStatus() string {
+	if e.Code != "" {
+		return e.Code
+	}
+
+	return fmt.Sprintf("HTTP %d", e.Status)
+}
+
 // IsCode reports whether err is a Plaid error with the given error_code.
 func IsCode(err error, code string) bool {
 	plaidErr, ok := errors.AsType[*Error](err)

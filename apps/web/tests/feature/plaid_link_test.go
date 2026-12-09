@@ -1,9 +1,12 @@
 package feature_test
 
 import (
+	"bytes"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 
 	"go.laravel.com/crypt"
@@ -13,6 +16,7 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/numeric"
 	"go.laravel.com/queuetest"
+	"go.laravel.com/schema"
 	"go.laravel.com/webtest"
 
 	"app/banksync"
@@ -50,6 +54,39 @@ func fakeLink(client *laraveltest.Client) *httpclienttest.Fake {
 			{"account_id":"acc-platypus-card","balances":{"current":410,"available":null,"limit":2000,"iso_currency_code":"USD"},"mask":"3333","name":"Plaid Credit Card","official_name":null,"type":"credit","subtype":"credit card"}
 		],"request_id":"req-acc"}`)).
 		PreventStrayRequests()
+}
+
+// logBuffer collects an app's log output; requests log from their own
+// goroutines.
+type logBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *logBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.Write(p)
+}
+
+func (b *logBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buf.String()
+}
+
+// captureLogs sends slog's default logger, which the app's code logs to, to
+// a buffer until the test ends. It changes a global, so the test must not
+// run in parallel.
+func captureLogs(t *testing.T) *logBuffer {
+	logs := &logBuffer{}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	return logs
 }
 
 func linkForm() url.Values {
@@ -209,7 +246,12 @@ func TestLinkTokenAllowedWithFreeProductionSlot(t *testing.T) {
 func TestLinkTokenWarnsWhenInstitutionAlreadyLinked(t *testing.T) {
 	client := tests.New(t)
 	owner, group := createOwner(t, client)
-	createItem(client, owner, group, func(i *models.PlaidItem) { i.InstitutionID = "ins_109508" })
+	platypus := func(i *models.PlaidItem) {
+		i.InstitutionID = "ins_109508"
+		i.InstitutionName = linkedInstitution
+	}
+	createItem(client, owner, group, platypus)
+	createItem(client, owner, group, platypus, func(i *models.PlaidItem) { i.Status = models.ItemError })
 	createItem(client, owner, group, func(i *models.PlaidItem) {
 		i.InstitutionID = "ins_removed"
 		i.Status = models.ItemRemoved
@@ -217,8 +259,9 @@ func TestLinkTokenWarnsWhenInstitutionAlreadyLinked(t *testing.T) {
 	other, otherGroup := createOwner(t, client)
 	createItem(client, other, otherGroup, func(i *models.PlaidItem) { i.InstitutionID = "ins_other_group" })
 
+	// Each bank is listed once, with its name for the production pre-flight.
 	client.ActingAs(&owner).Get("/accounts").
-		AssertProp("linked_institution_ids", []any{"ins_109508"}).
+		AssertProp("linked_institutions", []any{map[string]any{"id": "ins_109508", "name": linkedInstitution}}).
 		AssertDontSee("ins_other_group")
 }
 
@@ -671,7 +714,7 @@ func TestOtherGroupCannotTouchItemsOrAccounts(t *testing.T) {
 	client.ActingAs(&outsider).Get("/accounts").
 		AssertOK().
 		AssertInertiaMatches(func(props *webtest.JSON) {
-			props.Count("items", 0).Count("linked_institution_ids", 0).Etc()
+			props.Count("items", 0).Count("linked_institutions", 0).Etc()
 		}).
 		AssertDontSee(linkedInstitution).
 		AssertDontSee("Owner Checking")
@@ -754,13 +797,135 @@ func TestAccountsPageListsOtherEnvironmentItemsWithoutDuplicateWarnings(t *testi
 	createItem(client, owner, group, func(i *models.PlaidItem) {
 		i.Environment = "production"
 		i.InstitutionID = "ins_production_bank"
+		i.InstitutionName = "Production Bank"
 	})
 
 	client.ActingAs(&owner).Get("/accounts").
 		AssertProp("plaid_env", "production").
-		AssertProp("linked_institution_ids", []any{"ins_production_bank"}).
+		AssertProp("linked_institutions", []any{map[string]any{"id": "ins_production_bank", "name": "Production Bank"}}).
 		AssertInertiaMatches(func(props *webtest.JSON) {
 			props.Count("items", 2).Etc()
 		}).
 		AssertProp("items.1.environment", "sandbox")
+}
+
+func TestErroredItemSyncAsksToReconnect(t *testing.T) {
+	client := tests.New(t)
+	owner, group := createOwner(t, client)
+	item := createItem(client, owner, group, func(i *models.PlaidItem) {
+		i.Status = models.ItemError
+		i.LastError = new("USER_PERMISSION_REVOKED")
+		i.InstitutionName = linkedInstitution
+	})
+	fake := httpclienttest.New(client).PreventStrayRequests()
+	queued := queuetest.New(client)
+
+	client.ActingAs(&owner).Post("/plaid/items/"+item.ID.String()+"/sync", nil).
+		AssertRedirect("/accounts").
+		AssertFlash("error", "First Platypus Bank stopped syncing after a Plaid error. Use Reconnect first.")
+
+	fake.AssertNothingSent()
+	queued.AssertNothingPushed()
+	client.AssertDatabaseHas("plaid_items", db.Values{"id": item.ID, "status": models.ItemError})
+}
+
+func TestErroredItemCanReconnect(t *testing.T) {
+	client := tests.New(t)
+	owner, group := createOwner(t, client)
+	item := createItem(client, owner, group, func(i *models.PlaidItem) {
+		i.Status = models.ItemError
+		i.LastError = new("USER_PERMISSION_REVOKED")
+		i.InstitutionName = linkedInstitution
+		i.AccessToken = crypt.NewEncrypted(linkedAccessToken)
+	})
+	httpclienttest.New(client).
+		Respond("sandbox.plaid.com/link/token/create", httpclienttest.JSON(map[string]any{"link_token": "link-sandbox-update"})).
+		PreventStrayRequests()
+	queued := queuetest.New(client)
+	path := "/plaid/items/" + item.ID.String()
+
+	client.ActingAs(&owner).PostJSON(path+"/link-token", nil).
+		AssertOK().
+		AssertJSONPath("link_token", "link-sandbox-update")
+	client.ActingAs(&owner).Post(path+"/reconnected", nil).
+		AssertFlash("success", "Reconnected First Platypus Bank. Syncing now.")
+
+	client.AssertDatabaseHas("plaid_items", db.Values{"id": item.ID, "status": models.ItemActive, "last_error": nil})
+	queued.AssertPushed(func(job queuetest.Job[jobs.SyncItem]) bool { return job.Job.PlaidItemID == item.ID })
+}
+
+func TestAccountsPageShowsLastError(t *testing.T) {
+	client := tests.New(t)
+	owner, group := createOwner(t, client)
+	createItem(client, owner, group, func(i *models.PlaidItem) { i.LastError = new("INSTITUTION_DOWN") })
+
+	client.ActingAs(&owner).Get("/accounts").
+		AssertProp("items.0.status", models.ItemActive).
+		AssertProp("items.0.last_error", "INSTITUTION_DOWN")
+}
+
+func TestStoreReportsItemThatCouldNotBeSaved(t *testing.T) {
+	client := tests.New(t)
+	logs := captureLogs(t)
+	owner, _ := createOwner(t, client)
+	fakeLink(client)
+	queued := queuetest.New(client)
+	// Without the unique index on item_id the item's upsert fails every time,
+	// as when the database stays locked, while reads still work.
+	err := schema.Alter(client.Context(), "plaid_items", func(table *schema.Blueprint) {
+		table.DropUnique("plaid_items_item_id_unique")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	client.ActingAs(&owner).Post("/plaid/items", linkForm()).
+		AssertRedirect("/accounts").
+		AssertFlash("error", "The bank may be linked at Plaid, but the app couldn't save it. Try again in a minute; the server log has its Plaid item ID.")
+
+	queued.AssertNothingPushed()
+	if got := logs.String(); !strings.Contains(got, "level=ERROR") || !strings.Contains(got, "item_id="+linkedItemID) {
+		t.Errorf("no error log with the Plaid item ID in:\n%s", got)
+	}
+	if strings.Contains(logs.String(), linkedAccessToken) {
+		t.Error("the access token was logged")
+	}
+}
+
+func TestStoreKeepsLinkWhenQueueFails(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{"QUEUE_CONNECTION": "database"}))
+	owner, _ := createOwner(t, client)
+	fakeLink(client)
+	// Without the jobs table every dispatch fails.
+	if err := schema.Drop(client.Context(), "jobs"); err != nil {
+		t.Fatal(err)
+	}
+
+	client.ActingAs(&owner).Post("/plaid/items", linkForm()).
+		AssertRedirect("/accounts").
+		AssertFlash("success", "Linked First Platypus Bank. The first import will start on the next scheduled sync.")
+
+	client.AssertDatabaseHas("plaid_items", db.Values{"item_id": linkedItemID, "status": models.ItemActive})
+}
+
+func TestStoreRecordsItemErrorPlaidAlreadyReports(t *testing.T) {
+	for code, status := range map[string]string{
+		"ITEM_LOGIN_REQUIRED": models.ItemLoginRequired,
+		"INSTITUTION_DOWN":    models.ItemActive,
+	} {
+		t.Run(code, func(t *testing.T) {
+			client := tests.New(t)
+			owner, _ := createOwner(t, client)
+			httpclienttest.New(client).
+				Respond(exchangeURL, exchangeResponse(linkedAccessToken)).
+				Respond(itemGetURL, httpclienttest.Text(`{"item":{"item_id":"`+linkedItemID+`","institution_id":"ins_109508","institution_name":"`+linkedInstitution+`","error":{"error_type":"ITEM_ERROR","error_code":"`+code+`"}}}`)).
+				Respond(accountsURL, httpclienttest.Text(`{"accounts":[]}`)).
+				PreventStrayRequests()
+			queuetest.New(client)
+
+			client.ActingAs(&owner).Post("/plaid/items", linkForm()).AssertRedirect("/accounts")
+
+			client.AssertDatabaseHas("plaid_items", db.Values{"item_id": linkedItemID, "status": status, "last_error": code})
+		})
+	}
 }

@@ -3,7 +3,6 @@ package banksync
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"uuid"
 
@@ -34,8 +33,8 @@ type Result struct {
 
 // SyncItem pulls the item's changes since its cursor from Plaid and applies
 // them in one database transaction. It skips (zero Result, nil error) an item
-// that isn't active or belongs to the other Plaid environment, and returns
-// ErrSyncInProgress while another sync of the item runs.
+// CanSync refuses, and returns ErrSyncInProgress while another sync of the
+// item runs.
 func SyncItem(ctx context.Context, plaidItemID uuid.UUID) (Result, error) {
 	release, err := lockItem(ctx, plaidItemID)
 	if err != nil {
@@ -47,17 +46,13 @@ func SyncItem(ctx context.Context, plaidItemID uuid.UUID) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if item.Status != models.ItemActive {
-		return Result{}, nil
-	}
-	if err := CheckEnvironment(ctx, &item); err != nil {
-		if _, ok := errors.AsType[*OtherEnvironmentError](err); ok {
-			slog.InfoContext(ctx, "skipping the sync of a Plaid item of the other environment", "plaid_item_id", item.ID, "environment", item.Environment)
-
-			return Result{}, nil
+	if err := CanSync(ctx, &item); err != nil {
+		if errors.Is(err, plaid.ErrNotConfigured) {
+			return Result{}, err
 		}
+		slog.InfoContext(ctx, "skipping the sync of a Plaid item", "plaid_item_id", item.ID, "reason", err)
 
-		return Result{}, err
+		return Result{}, nil
 	}
 
 	pages, err := fetchPages(ctx, &item)
@@ -116,16 +111,19 @@ func RecordError(ctx context.Context, plaidItemID uuid.UUID, err error) error {
 		return nil
 	}
 
-	code := plaidErr.Code
-	if code == "" {
-		code = fmt.Sprintf("HTTP %d", plaidErr.Status)
-	}
-	values := db.Values{"last_error": code}
-	if code == "ITEM_LOGIN_REQUIRED" {
+	_, err = model.Query[models.PlaidItem]().WhereEq("id", plaidItemID).Update(ctx, errorValues(plaidErr))
+
+	return err
+}
+
+// errorValues are the item columns that record a Plaid error: its code as
+// last_error, and status login_required for ITEM_LOGIN_REQUIRED. Other
+// errors keep the status.
+func errorValues(plaidErr *plaid.Error) db.Values {
+	values := db.Values{"last_error": plaidErr.CodeOrStatus()}
+	if plaidErr.Code == "ITEM_LOGIN_REQUIRED" {
 		values["status"] = models.ItemLoginRequired
 	}
 
-	_, err = model.Query[models.PlaidItem]().WhereEq("id", plaidItemID).Update(ctx, values)
-
-	return err
+	return values
 }

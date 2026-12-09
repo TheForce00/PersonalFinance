@@ -54,8 +54,14 @@ func Store(r *web.Request) *web.Response {
 		return failed(r, "linking a Plaid item failed", err)
 	}
 
+	// The item is saved by now, so a failure here must not look like a failed
+	// link: linking again would use another Trial slot. The schedule picks the
+	// item up.
 	if _, err := queue.Dispatch(r, jobs.SyncItem{PlaidItemID: item.ID}); err != nil {
-		return web.Fail(err)
+		slog.WarnContext(r, "queueing a new Plaid item's first sync failed", "plaid_item_id", item.ID, "error", err)
+		inertia.Flash(r, "success", "Linked "+item.InstitutionName+". The first import will start on the next scheduled sync.")
+
+		return web.RedirectRoute("accounts")
 	}
 
 	inertia.Flash(r, "success", "Linked "+item.InstitutionName+". Importing up to 2 years of history — this can take a while.")

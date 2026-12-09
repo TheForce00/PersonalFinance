@@ -12,24 +12,15 @@ import (
 	"app/models"
 )
 
-// Store queues a sync of an item of the current group.
+// Store queues a sync of an item of the current group. An item that can't
+// sync, such as one that needs Reconnect, gets an error toast instead.
 func Store(r *web.Request) *web.Response {
 	item, err := models.PlaidItemFromRoute(r, "item")
 	if err != nil {
 		return web.Fail(err)
 	}
 
-	switch item.Status {
-	case models.ItemRemoved:
-		inertia.Flash(r, "error", "This connection was removed. Link the bank again to use it.")
-
-		return web.RedirectRoute("accounts")
-	case models.ItemLoginRequired:
-		inertia.Flash(r, "error", item.InstitutionName+" needs you to sign in again. Use Reconnect first.")
-
-		return web.RedirectRoute("accounts")
-	}
-	if err := banksync.CheckEnvironment(r, &item); err != nil {
+	if err := banksync.CanSync(r, &item); err != nil {
 		inertia.Flash(r, "error", banksync.Message(err))
 
 		return web.RedirectRoute("accounts")

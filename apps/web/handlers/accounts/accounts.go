@@ -24,6 +24,7 @@ type item struct {
 	Environment     string     `json:"environment"`
 	Status          string     `json:"status"`
 	UpdateStatus    string     `json:"update_status"`
+	LastError       *string    `json:"last_error"`
 	Warning         *string    `json:"warning"`
 	LastSyncedAt    *time.Time `json:"last_synced_at"`
 	Accounts        []account  `json:"accounts"`
@@ -79,10 +80,10 @@ func Index(r *web.Request) *web.Response {
 	env := services.From(r).Plaid.Env()
 
 	return inertia.Render("Accounts/Index", inertia.Props{
-		"items":                  items(plaidItems, plaidAccounts),
-		"linked_institution_ids": linkedInstitutionIDs(plaidItems, env),
-		"plaid_env":              env,
-		"slots":                  map[string]int{"used": used, "limit": banksync.TrialLimit},
+		"items":               items(plaidItems, plaidAccounts),
+		"linked_institutions": linkedInstitutions(plaidItems, env),
+		"plaid_env":           env,
+		"slots":               map[string]int{"used": used, "limit": banksync.TrialLimit},
 	})
 }
 
@@ -112,6 +113,7 @@ func items(plaidItems []models.PlaidItem, plaidAccounts []models.Account) []item
 			Environment:     i.Environment,
 			Status:          i.Status,
 			UpdateStatus:    i.UpdateStatus,
+			LastError:       i.LastError,
 			Warning:         i.Warning,
 			LastSyncedAt:    i.LastSyncedAt,
 			Accounts:        append([]account{}, byItem[i.ID]...),
@@ -121,19 +123,26 @@ func items(plaidItems []models.PlaidItem, plaidAccounts []models.Account) []item
 	return list
 }
 
-// linkedInstitutionIDs lists the banks the group already has a live
-// connection to in the Plaid environment env, so the page can warn before a
+// institution is a bank the group already has a live connection to.
+type institution struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// linkedInstitutions lists the banks the group already has a live connection
+// to in the Plaid environment env, once each, so the page can warn before a
 // duplicate uses a Trial slot.
-func linkedInstitutionIDs(plaidItems []models.PlaidItem, env string) []string {
-	ids := []string{}
+func linkedInstitutions(plaidItems []models.PlaidItem, env string) []institution {
+	list := []institution{}
 	for _, i := range plaidItems {
 		live := i.Status != models.ItemRemoved && i.Environment == env
-		if live && i.InstitutionID != "" && !slices.Contains(ids, i.InstitutionID) {
-			ids = append(ids, i.InstitutionID)
+		seen := slices.ContainsFunc(list, func(linked institution) bool { return linked.ID == i.InstitutionID })
+		if live && i.InstitutionID != "" && !seen {
+			list = append(list, institution{ID: i.InstitutionID, Name: i.InstitutionName})
 		}
 	}
 
-	return ids
+	return list
 }
 
 func money(amount *numeric.Decimal) *string {

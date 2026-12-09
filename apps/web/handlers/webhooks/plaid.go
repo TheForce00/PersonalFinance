@@ -80,12 +80,9 @@ func webhookItem(ctx context.Context, hook plaidWebhook) (models.PlaidItem, bool
 	if err != nil {
 		return models.PlaidItem{}, false, err
 	}
-	if item.Status == models.ItemRemoved {
-		return models.PlaidItem{}, false, nil
-	}
-	if err := banksync.CheckEnvironment(ctx, &item); err != nil {
-		slog.InfoContext(ctx, "ignoring a Plaid webhook for an item of another environment",
-			"plaid_item_id", item.ID, "environment", item.Environment, "error", err)
+	if err := banksync.CanManage(ctx, &item); err != nil {
+		slog.InfoContext(ctx, "ignoring a Plaid webhook for an item the app doesn't manage",
+			"plaid_item_id", item.ID, "reason", err)
 
 		return models.PlaidItem{}, false, nil
 	}

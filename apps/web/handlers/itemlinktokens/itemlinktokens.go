@@ -3,11 +3,10 @@
 package itemlinktokens
 
 import (
-	"net/http"
-
 	"go.laravel.com/web"
 
 	"app/banksync"
+	"app/handlers/plaidhttp"
 	"app/models"
 	"app/plaid"
 	"app/services"
@@ -20,11 +19,8 @@ func Store(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	if item.Status == models.ItemRemoved {
-		return web.Abortf(http.StatusConflict, "This connection was removed. Link the bank again to use it.")
-	}
-	if err := banksync.CheckEnvironment(r, &item); err != nil {
-		return web.Fail(banksync.HTTPError(r, err))
+	if err := banksync.CanManage(r, &item); err != nil {
+		return web.Fail(plaidhttp.Error(r, err))
 	}
 
 	token, err := services.From(r).Plaid.CreateLinkToken(r, plaid.LinkTokenRequest{
@@ -32,7 +28,7 @@ func Store(r *web.Request) *web.Response {
 		AccessToken: item.AccessToken.Value,
 	})
 	if err != nil {
-		return web.Fail(banksync.HTTPError(r, err))
+		return web.Fail(plaidhttp.Error(r, err))
 	}
 
 	return web.JSON(map[string]string{"link_token": token})

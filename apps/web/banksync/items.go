@@ -5,14 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
+	"maps"
 	"uuid"
 
 	"go.laravel.com/crypt"
 	"go.laravel.com/db"
 	"go.laravel.com/httpclient"
 	"go.laravel.com/model"
-	"go.laravel.com/web"
 
 	"app/models"
 	"app/plaid"
@@ -23,33 +22,9 @@ import (
 // another user group, which keeps it.
 var ErrItemInOtherGroup = errors.New("banksync: the Plaid item belongs to another user group")
 
-// OtherEnvironmentError means an item was linked in another Plaid
-// environment than PLAID_ENV. Its access token only works on that
-// environment's host, so the app leaves the item alone: Plaid answers a
-// token from the wrong environment with INVALID_ACCESS_TOKEN, which Remove
-// would otherwise take for "already removed".
-type OtherEnvironmentError struct {
-	Environment string
-}
-
-func (e *OtherEnvironmentError) Error() string {
-	return fmt.Sprintf("banksync: the Plaid item belongs to the %s environment", e.Environment)
-}
-
-// CheckEnvironment returns an *OtherEnvironmentError unless item belongs to
-// the Plaid environment the app runs against, or ErrNotConfigured when
-// PLAID_ENV is invalid.
-func CheckEnvironment(ctx context.Context, item *models.PlaidItem) error {
-	env := services.From(ctx).Plaid.Env()
-	if env == "" {
-		return plaid.ErrNotConfigured
-	}
-	if item.Environment != env {
-		return &OtherEnvironmentError{Environment: item.Environment}
-	}
-
-	return nil
-}
+// ErrItemNotSaved means a public token was exchanged, so the item exists at
+// Plaid (and uses a Trial slot in production), but saving it failed.
+var ErrItemNotSaved = errors.New("banksync: the linked Plaid item couldn't be saved")
 
 // Institution is the bank Plaid Link reported for a new item. Link may leave
 // it empty; Link fills it in from Plaid when it can.
@@ -91,8 +66,15 @@ func Link(ctx context.Context, user *models.User, groupID uuid.UUID, publicToken
 		InstitutionName: institution.Name,
 		Status:          models.ItemActive,
 	})
-	if err != nil {
+	if errors.Is(err, ErrItemInOtherGroup) {
 		return models.PlaidItem{}, err
+	}
+	if err != nil {
+		// Only Plaid's item_id is logged: it finds the item at Plaid, and
+		// unlike the access token it grants nothing.
+		slog.ErrorContext(ctx, "a Plaid item was linked but couldn't be saved", "item_id", exchange.ItemID, "error", err)
+
+		return models.PlaidItem{}, fmt.Errorf("%w: %w", ErrItemNotSaved, err)
 	}
 
 	if err := refresh(ctx, &item); err != nil {
@@ -105,31 +87,31 @@ func Link(ctx context.Context, user *models.User, groupID uuid.UUID, publicToken
 // saveItem upserts item on its Plaid item_id. When the item_id belongs to
 // another group, the scoped read finds nothing and the transaction rolls the
 // upsert back, so the other group's item is never moved or overwritten.
-// Linking again clears the item's error and webhook warning.
+// Linking again clears the item's error and webhook warning. The item
+// already exists at Plaid, so a busy or locked database gets a second try.
 func saveItem(ctx context.Context, item models.PlaidItem) (models.PlaidItem, error) {
-	var saved models.PlaidItem
-	err := db.Transaction(ctx, func(ctx context.Context) error {
+	return db.TransactionValueWithAttempts(ctx, 2, func(ctx context.Context) (models.PlaidItem, error) {
 		_, err := model.Upsert(ctx, []models.PlaidItem{item}, []string{"item_id"},
 			"access_token", "institution_id", "institution_name", "status", "last_error", "warning", "warning_at")
 		if err != nil {
-			return err
+			return models.PlaidItem{}, err
 		}
 
-		saved, err = model.Query[models.PlaidItem]().
+		saved, err := model.Query[models.PlaidItem]().
 			WhereEq("item_id", item.ItemID).
 			WhereEq("user_group_id", item.UserGroupID).
 			First(ctx)
 		if db.IsNotFound(err) {
-			return ErrItemInOtherGroup
+			return models.PlaidItem{}, ErrItemInOtherGroup
 		}
 
-		return err
+		return saved, err
 	})
-
-	return saved, err
 }
 
 // refresh updates the item's institution from Plaid and saves its accounts.
+// When Plaid already reports an error for the item, it's recorded the way
+// RecordError records a failed sync's.
 func refresh(ctx context.Context, item *models.PlaidItem) error {
 	client := services.From(ctx).Plaid
 
@@ -137,12 +119,16 @@ func refresh(ctx context.Context, item *models.PlaidItem) error {
 	if err != nil {
 		return err
 	}
+	values := db.Values{}
 	if details.InstitutionID != "" && details.InstitutionName != "" {
-		err := model.Update(ctx, item, db.Values{
-			"institution_id":   details.InstitutionID,
-			"institution_name": details.InstitutionName,
-		})
-		if err != nil {
+		values["institution_id"] = details.InstitutionID
+		values["institution_name"] = details.InstitutionName
+	}
+	if details.Error != nil {
+		maps.Copy(values, errorValues(details.Error))
+	}
+	if len(values) > 0 {
+		if err := model.Update(ctx, item, values); err != nil {
 			return err
 		}
 	}
@@ -211,16 +197,17 @@ func SaveAccounts(ctx context.Context, item *models.PlaidItem, accounts []plaid.
 // removed. The row stays: its accounts and transactions keep pointing at it,
 // and it still counts as a used Trial slot.
 func Remove(ctx context.Context, item *models.PlaidItem) error {
-	if item.Status == models.ItemRemoved {
+	err := CanManage(ctx, item)
+	if errors.Is(err, ErrItemRemoved) {
 		return nil
 	}
-	if err := CheckEnvironment(ctx, item); err != nil {
+	if err != nil {
 		return err
 	}
 
 	// A retried call whose first attempt went through finds the item already
 	// gone...
-	err := services.From(ctx).Plaid.RemoveItem(ctx, item.AccessToken.Value)
+	err = services.From(ctx).Plaid.RemoveItem(ctx, item.AccessToken.Value)
 	if err != nil && !plaid.IsCode(err, "ITEM_NOT_FOUND") && !plaid.IsCode(err, "INVALID_ACCESS_TOKEN") {
 		return err
 	}
@@ -236,6 +223,19 @@ func Message(err error) string {
 	}
 	if errors.Is(err, ErrItemInOtherGroup) {
 		return "This bank connection can't be added."
+	}
+	if errors.Is(err, ErrItemNotSaved) {
+		return "The bank may be linked at Plaid, but the app couldn't save it. Try again in a minute; the server log has its Plaid item ID."
+	}
+	if errors.Is(err, ErrItemRemoved) {
+		return "This connection was removed. Link the bank again to use it."
+	}
+	if needs, ok := errors.AsType[*NeedsReconnectError](err); ok {
+		if needs.Status == models.ItemLoginRequired {
+			return needs.Institution + " needs you to sign in again. Use Reconnect first."
+		}
+
+		return needs.Institution + " stopped syncing after a Plaid error. Use Reconnect first."
 	}
 	if other, ok := errors.AsType[*OtherEnvironmentError](err); ok {
 		return "This connection belongs to " + environmentName(other.Environment) + ". Switch PLAID_ENV to manage it."
@@ -258,23 +258,6 @@ func Message(err error) string {
 	default:
 		return "Plaid didn't accept the request. Try again in a minute."
 	}
-}
-
-// HTTPError turns a failed Plaid call into an error for web.Fail: 503 when
-// Plaid isn't configured, 409 for an item of the other environment, 502
-// otherwise, each carrying Message(err). The cause of a 502 is logged here,
-// since the response never includes it.
-func HTTPError(ctx context.Context, err error) error {
-	if errors.Is(err, plaid.ErrNotConfigured) {
-		return web.Errorf(http.StatusServiceUnavailable, "%s", Message(err))
-	}
-	if _, ok := errors.AsType[*OtherEnvironmentError](err); ok {
-		return web.Errorf(http.StatusConflict, "%s", Message(err))
-	}
-
-	slog.WarnContext(ctx, "a Plaid call failed", "error", err)
-
-	return web.Errorf(http.StatusBadGateway, "%s", Message(err))
 }
 
 func environmentName(env string) string {

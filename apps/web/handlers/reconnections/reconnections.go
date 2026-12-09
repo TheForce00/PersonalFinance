@@ -22,12 +22,7 @@ func Store(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	if item.Status == models.ItemRemoved {
-		inertia.Flash(r, "error", "This connection was removed. Link the bank again to use it.")
-
-		return web.RedirectRoute("accounts")
-	}
-	if err := banksync.CheckEnvironment(r, &item); err != nil {
+	if err := banksync.CanManage(r, &item); err != nil {
 		inertia.Flash(r, "error", banksync.Message(err))
 
 		return web.RedirectRoute("accounts")
