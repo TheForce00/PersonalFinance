@@ -69,6 +69,38 @@ PayPal, Chime, Discover; Plaid possibly limited to Sullivan Bank depending on Tr
 - [ ] Active sessions/devices list with remote logout
 - [ ] Encrypted, off-machine database backups (with deployment)
 
+Follow-ups from the 2026-12-09 security audit (no critical/high findings):
+
+- [ ] **Medium:** login throttle is per email + IP only — add a per-email limiter
+      (independent of IP) and a per-IP limiter across emails; trust the Tailscale proxy
+      (`m.Proxies`) so `r.IP()` is the real client and one IP can't lock the owner out
+- [ ] **Medium (before deployment):** production checklist in README (`APP_ENV=production`,
+      `APP_DEBUG=false`, `SESSION_SECURE_COOKIE=always`, `SESSION_ENCRYPT=true`, trusted
+      proxies, `chmod 600 .env`) and refuse to serve on an https `APP_URL` with debug/local
+- [ ] **Medium (before Funnel):** webhook key fetches — negative-cache unknown `kid`s,
+      singleflight + global limiter, cap `kid` length, refresh null-expired cached keys
+- [ ] **Low:** invite form reveals that an email has an account in another group — use a
+      neutral message
+- [ ] **Low:** invite token in plaintext session flash (`SESSION_ENCRYPT=false`) and in the
+      logged request path — encrypt sessions; move the token out of the URL path
+- [ ] **Low:** remember-me cookie lasts 400 days — drop it or shorten to ~30 days
+- [ ] **Low:** `.env` is 0644 and SQLite 0600 is a manual step — document/check at boot
+- [ ] **Low:** remove `GET /api/version`; close the default open CORS on `api/*`
+- [ ] **Low:** reject replayed webhook JWTs within the 5-minute window (cache token hash)
+- [ ] **Low:** rate-limit `/plaid/*` POSTs per user and `/invitations/accept/*` per IP
+- [ ] **Low:** repo hardening — protect `main`, enable CodeQL, non-provider secret patterns,
+      pin govulncheck, weekly scheduled govulncheck + npm audit
+- [ ] **Low:** REGISTRY.md — add air (GPL-3.0, dev-only), concurrently, laravel-vite-plugin,
+      TypeScript, @vitejs/plugin-react, @inertiajs/vite, @tailwindcss/vite
+- [ ] **Low:** don't wrap Plaid decode errors with `%w`; don't show env var names to
+      members in "Plaid is not configured" messages
+- [ ] **Low:** remove `user:create --password` (shell history / `ps`)
+- [ ] **Low:** owner-only or confirmed removal of bank connections when Production slots
+      are at stake
+- [ ] Add the audit's probe tests (other-group IDs in other UUID spellings, hostile IDs,
+      out-of-range pages, members scoping, token never in pages) — see
+      `.dev/chat/2026-12-09-security-audit.md` in the workspace
+
 ## Deployment
 
 - [ ] Run on the Proxmox server (container/VM)
