@@ -3,6 +3,7 @@ package banksync
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"uuid"
@@ -21,6 +22,34 @@ import (
 // ErrItemInOtherGroup means the Plaid item being linked already belongs to
 // another user group, which keeps it.
 var ErrItemInOtherGroup = errors.New("banksync: the Plaid item belongs to another user group")
+
+// OtherEnvironmentError means an item was linked in another Plaid
+// environment than PLAID_ENV. Its access token only works on that
+// environment's host, so the app leaves the item alone: Plaid answers a
+// token from the wrong environment with INVALID_ACCESS_TOKEN, which Remove
+// would otherwise take for "already removed".
+type OtherEnvironmentError struct {
+	Environment string
+}
+
+func (e *OtherEnvironmentError) Error() string {
+	return fmt.Sprintf("banksync: the Plaid item belongs to the %s environment", e.Environment)
+}
+
+// CheckEnvironment returns an *OtherEnvironmentError unless item belongs to
+// the Plaid environment the app runs against, or ErrNotConfigured when
+// PLAID_ENV is invalid.
+func CheckEnvironment(ctx context.Context, item *models.PlaidItem) error {
+	env := services.From(ctx).Plaid.Env()
+	if env == "" {
+		return plaid.ErrNotConfigured
+	}
+	if item.Environment != env {
+		return &OtherEnvironmentError{Environment: item.Environment}
+	}
+
+	return nil
+}
 
 // Institution is the bank Plaid Link reported for a new item. Link may leave
 // it empty; Link fills it in from Plaid when it can.
@@ -163,6 +192,9 @@ func Remove(ctx context.Context, item *models.PlaidItem) error {
 	if item.Status == models.ItemRemoved {
 		return nil
 	}
+	if err := CheckEnvironment(ctx, item); err != nil {
+		return err
+	}
 
 	// A retried call whose first attempt went through finds the item already
 	// gone...
@@ -182,6 +214,9 @@ func Message(err error) string {
 	}
 	if errors.Is(err, ErrItemInOtherGroup) {
 		return "This bank connection can't be added."
+	}
+	if other, ok := errors.AsType[*OtherEnvironmentError](err); ok {
+		return "This connection belongs to " + environmentName(other.Environment) + ". Switch PLAID_ENV to manage it."
 	}
 
 	if _, ok := errors.AsType[*httpclient.ConnectionError](err); ok {
@@ -204,14 +239,29 @@ func Message(err error) string {
 }
 
 // HTTPError turns a failed Plaid call into an error for web.Fail: 503 when
-// Plaid isn't configured, 502 otherwise, each carrying Message(err). The
-// cause is logged here, since the response never includes it.
+// Plaid isn't configured, 409 for an item of the other environment, 502
+// otherwise, each carrying Message(err). The cause of a 502 is logged here,
+// since the response never includes it.
 func HTTPError(ctx context.Context, err error) error {
 	if errors.Is(err, plaid.ErrNotConfigured) {
 		return web.Errorf(http.StatusServiceUnavailable, "%s", Message(err))
+	}
+	if _, ok := errors.AsType[*OtherEnvironmentError](err); ok {
+		return web.Errorf(http.StatusConflict, "%s", Message(err))
 	}
 
 	slog.WarnContext(ctx, "a Plaid call failed", "error", err)
 
 	return web.Errorf(http.StatusBadGateway, "%s", Message(err))
+}
+
+func environmentName(env string) string {
+	switch env {
+	case plaid.Sandbox:
+		return "Sandbox"
+	case plaid.Production:
+		return "Production"
+	default:
+		return "another Plaid environment"
+	}
 }

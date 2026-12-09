@@ -7,6 +7,7 @@ import (
 	"go.laravel.com/queue"
 	"go.laravel.com/web"
 
+	"app/banksync"
 	"app/jobs"
 	"app/models"
 )
@@ -25,6 +26,11 @@ func Store(r *web.Request) *web.Response {
 		return web.RedirectRoute("accounts")
 	case models.ItemLoginRequired:
 		inertia.Flash(r, "error", item.InstitutionName+" needs you to sign in again. Use Reconnect first.")
+
+		return web.RedirectRoute("accounts")
+	}
+	if err := banksync.CheckEnvironment(r, &item); err != nil {
+		inertia.Flash(r, "error", banksync.Message(err))
 
 		return web.RedirectRoute("accounts")
 	}

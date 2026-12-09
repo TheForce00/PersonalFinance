@@ -679,3 +679,72 @@ func TestMalformedIDIs404(t *testing.T) {
 
 	fake.AssertNothingSent()
 }
+
+const otherEnvironmentError = "This connection belongs to Production. Switch PLAID_ENV to manage it."
+
+// productionItemInSandbox creates a production item while the app runs
+// against Sandbox (the default PLAID_ENV of tests.New).
+func productionItemInSandbox(client *laraveltest.Client, owner models.User, group models.UserGroup, status string) models.PlaidItem {
+	return createItem(client, owner, group, func(i *models.PlaidItem) {
+		i.Environment = "production"
+		i.Status = status
+		i.InstitutionID = "ins_production"
+		i.InstitutionName = linkedInstitution
+		i.AccessToken = crypt.NewEncrypted("access-production-invented")
+	})
+}
+
+func TestRemoveRefusesItemOfOtherEnvironment(t *testing.T) {
+	client := tests.New(t)
+	owner, group := createOwner(t, client)
+	item := productionItemInSandbox(client, owner, group, models.ItemActive)
+	fake := httpclienttest.New(client).PreventStrayRequests()
+
+	client.ActingAs(&owner).Delete("/plaid/items/"+item.ID.String()).
+		AssertRedirect("/accounts").
+		AssertFlash("error", otherEnvironmentError)
+
+	fake.AssertNothingSent()
+	client.AssertDatabaseHas("plaid_items", db.Values{"id": item.ID, "status": models.ItemActive})
+}
+
+func TestSyncAndReconnectRefuseItemOfOtherEnvironment(t *testing.T) {
+	client := tests.New(t)
+	owner, group := createOwner(t, client)
+	active := productionItemInSandbox(client, owner, group, models.ItemActive)
+	needsLogin := productionItemInSandbox(client, owner, group, models.ItemLoginRequired)
+	fake := httpclienttest.New(client).PreventStrayRequests()
+	queued := queuetest.New(client)
+
+	client.ActingAs(&owner).Post("/plaid/items/"+active.ID.String()+"/sync", nil).
+		AssertRedirect("/accounts").
+		AssertFlash("error", otherEnvironmentError)
+	client.ActingAs(&owner).PostJSON("/plaid/items/"+needsLogin.ID.String()+"/link-token", nil).
+		AssertConflict().
+		AssertJSONPath("message", otherEnvironmentError)
+	client.ActingAs(&owner).Post("/plaid/items/"+needsLogin.ID.String()+"/reconnected", nil).
+		AssertRedirect("/accounts").
+		AssertFlash("error", otherEnvironmentError)
+
+	fake.AssertNothingSent()
+	queued.AssertNothingPushed()
+	client.AssertDatabaseHas("plaid_items", db.Values{"id": needsLogin.ID, "status": models.ItemLoginRequired})
+}
+
+func TestAccountsPageListsOtherEnvironmentItemsWithoutDuplicateWarnings(t *testing.T) {
+	client := tests.New(t, laraveltest.Env(map[string]string{"PLAID_ENV": "production"}))
+	owner, group := createOwner(t, client)
+	createItem(client, owner, group, func(i *models.PlaidItem) { i.InstitutionID = "ins_sandbox_bank" })
+	createItem(client, owner, group, func(i *models.PlaidItem) {
+		i.Environment = "production"
+		i.InstitutionID = "ins_production_bank"
+	})
+
+	client.ActingAs(&owner).Get("/accounts").
+		AssertProp("plaid_env", "production").
+		AssertProp("linked_institution_ids", []any{"ins_production_bank"}).
+		AssertInertiaMatches(func(props *webtest.JSON) {
+			props.Count("items", 2).Etc()
+		}).
+		AssertProp("items.1.environment", "sandbox")
+}

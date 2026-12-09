@@ -180,6 +180,8 @@ interface ItemCardProps {
 
 function ItemCard({ item, appEnv, production, slots }: ItemCardProps) {
     const removed = item.status === 'removed';
+    // Its access token only works against the environment it was linked in.
+    const otherEnv = item.environment !== appEnv;
     const status = statuses[item.status] ?? { label: item.status, tone: 'neutral' };
     const path = `/plaid/items/${item.id}`;
 
@@ -196,22 +198,27 @@ function ItemCard({ item, appEnv, production, slots }: ItemCardProps) {
     };
 
     return (
-        <Card className={removed ? 'opacity-60' : ''}>
+        <Card className={removed || otherEnv ? 'opacity-60' : ''}>
             <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
                 <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                         <h2 className="truncate text-lg font-semibold">{item.institution_name}</h2>
                         <Badge tone={status.tone}>{status.label}</Badge>
-                        {item.environment !== appEnv && <EnvBadge env={item.environment} />}
+                        {otherEnv && <EnvBadge env={item.environment} />}
                     </div>
                     <p className="mt-1 text-sm text-muted">
                         Last synced {lastSynced(item.last_synced_at)}
                         {' · '}
                         {updateStatuses[item.update_status] ?? item.update_status}
                     </p>
+                    {otherEnv && (
+                        <p className="mt-1 text-sm text-muted">
+                            Linked in {envNames[item.environment] ?? item.environment}. Switch PLAID_ENV to manage it.
+                        </p>
+                    )}
                 </div>
 
-                {!removed && (
+                {!removed && !otherEnv && (
                     <div className="flex flex-wrap gap-2">
                         {item.status === 'login_required' && (
                             <PlaidLinkButton
@@ -235,7 +242,7 @@ function ItemCard({ item, appEnv, production, slots }: ItemCardProps) {
             {item.accounts.length > 0 && (
                 <ul className="mt-4 divide-y divide-border border-t border-border">
                     {item.accounts.map((account) => (
-                        <AccountRow key={account.id} account={account} />
+                        <AccountRow key={account.id} account={account} readOnly={otherEnv} />
                     ))}
                 </ul>
             )}
@@ -243,7 +250,7 @@ function ItemCard({ item, appEnv, production, slots }: ItemCardProps) {
     );
 }
 
-function AccountRow({ account }: { account: Account }) {
+function AccountRow({ account, readOnly }: { account: Account; readOnly: boolean }) {
     const toggleHidden = () =>
         router.patch(`/accounts/${account.id}/hidden`, { hidden: !account.hidden }, { preserveScroll: true });
 
@@ -271,15 +278,17 @@ function AccountRow({ account }: { account: Account }) {
                 </dd>
             </dl>
 
-            <label className="flex items-center gap-2 text-sm text-muted">
-                <input
-                    type="checkbox"
-                    checked={account.hidden}
-                    onChange={toggleHidden}
-                    className="h-4 w-4 accent-primary"
-                />
-                Hidden
-            </label>
+            {!readOnly && (
+                <label className="flex items-center gap-2 text-sm text-muted">
+                    <input
+                        type="checkbox"
+                        checked={account.hidden}
+                        onChange={toggleHidden}
+                        className="h-4 w-4 accent-primary"
+                    />
+                    Hidden
+                </label>
+            )}
         </li>
     );
 }

@@ -44,7 +44,9 @@ type account struct {
 }
 
 // Index lists the group's Plaid items, newest first, with their accounts.
-// The Trial slot count covers every group, but only the number is shown.
+// Items of the other Plaid environment are listed too; the page shows them
+// read-only. The Trial slot count covers every group, but only the number is
+// shown.
 func Index(r *web.Request) *web.Response {
 	groupID, err := models.CurrentGroupID(r)
 	if err != nil {
@@ -73,10 +75,12 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	env := services.From(r).Plaid.Env()
+
 	return inertia.Render("Accounts/Index", inertia.Props{
 		"items":                  items(plaidItems, plaidAccounts),
-		"linked_institution_ids": linkedInstitutionIDs(plaidItems),
-		"plaid_env":              services.From(r).Plaid.Env(),
+		"linked_institution_ids": linkedInstitutionIDs(plaidItems, env),
+		"plaid_env":              env,
 		"slots":                  map[string]int{"used": used, "limit": banksync.TrialLimit},
 	})
 }
@@ -116,11 +120,13 @@ func items(plaidItems []models.PlaidItem, plaidAccounts []models.Account) []item
 }
 
 // linkedInstitutionIDs lists the banks the group already has a live
-// connection to, so the page can warn before a duplicate uses a Trial slot.
-func linkedInstitutionIDs(plaidItems []models.PlaidItem) []string {
+// connection to in the Plaid environment env, so the page can warn before a
+// duplicate uses a Trial slot.
+func linkedInstitutionIDs(plaidItems []models.PlaidItem, env string) []string {
 	ids := []string{}
 	for _, i := range plaidItems {
-		if i.Status != models.ItemRemoved && i.InstitutionID != "" && !slices.Contains(ids, i.InstitutionID) {
+		live := i.Status != models.ItemRemoved && i.Environment == env
+		if live && i.InstitutionID != "" && !slices.Contains(ids, i.InstitutionID) {
 			ids = append(ids, i.InstitutionID)
 		}
 	}

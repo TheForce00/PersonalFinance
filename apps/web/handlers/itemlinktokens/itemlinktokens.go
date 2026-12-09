@@ -23,6 +23,9 @@ func Store(r *web.Request) *web.Response {
 	if item.Status == models.ItemRemoved {
 		return web.Abortf(http.StatusConflict, "This connection was removed. Link the bank again to use it.")
 	}
+	if err := banksync.CheckEnvironment(r, &item); err != nil {
+		return web.Fail(banksync.HTTPError(r, err))
+	}
 
 	token, err := services.From(r).Plaid.CreateLinkToken(r, plaid.LinkTokenRequest{
 		UserID:      models.CurrentUser(r).ID.String(),
