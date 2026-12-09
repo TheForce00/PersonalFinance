@@ -4,6 +4,7 @@ import (
 	"time"
 	"uuid"
 
+	"go.laravel.com/model"
 	"go.laravel.com/numeric"
 )
 
@@ -37,4 +38,16 @@ type Account struct {
 	UpdatedAt        time.Time        `json:"updated_at"`
 
 	PlaidItem *PlaidItem `json:"plaid_item,omitzero" model:"belongs_to"`
+}
+
+// AccountFromRoute loads the account named by the route parameter param from
+// the current user's group. Another group's account, or a malformed ID, is
+// not found (404).
+func AccountFromRoute(r model.Request, param string) (Account, error) {
+	groupID, err := CurrentGroupID(r)
+	if err != nil {
+		return Account{}, err
+	}
+
+	return model.Query[Account]().WhereEq("user_group_id", groupID).FromRoute(r, param)
 }

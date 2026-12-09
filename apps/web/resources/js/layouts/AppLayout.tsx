@@ -12,6 +12,7 @@ interface NavItem {
 // Add a page to the nav with one line here.
 const navItems: NavItem[] = [
     { label: 'Dashboard', href: '/' },
+    { label: 'Accounts', href: '/accounts' },
     { label: 'Members', href: '/members' },
 ];
 
