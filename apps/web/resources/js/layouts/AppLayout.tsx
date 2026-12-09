@@ -10,7 +10,10 @@ interface NavItem {
 }
 
 // Add a page to the nav with one line here.
-const navItems: NavItem[] = [{ label: 'Dashboard', href: '/' }];
+const navItems: NavItem[] = [
+    { label: 'Dashboard', href: '/' },
+    { label: 'Members', href: '/members' },
+];
 
 function isActive(currentUrl: string, href: string) {
     const path = currentUrl.split('?')[0];

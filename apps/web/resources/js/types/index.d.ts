@@ -15,6 +15,8 @@ declare module '@inertiajs/core' {
         flashDataType: {
             success?: string;
             error?: string;
+            // The one-time invite link, flashed by POST /invitations.
+            invite_url?: string;
         };
         // From share() in bootstrap/app.go.
         sharedPageProps: {
