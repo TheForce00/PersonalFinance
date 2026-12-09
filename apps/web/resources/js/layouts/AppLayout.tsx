@@ -36,10 +36,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
                         PersonalFinance
                     </Link>
 
-                    <nav
-                        aria-label="Main"
-                        className="order-last flex w-full gap-1 overflow-x-auto sm:order-none sm:w-auto"
-                    >
+                    <nav aria-label="Main" className="order-last flex w-full flex-wrap gap-1 sm:order-none sm:w-auto">
                         {navItems.map((item) => {
                             const active = isActive(url, item.href);
 
