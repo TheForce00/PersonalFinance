@@ -261,7 +261,8 @@ func (w *writer) row(ctx context.Context, tx plaid.Transaction) (models.Transact
 // categorize sets the row's category. A category the user chose is never
 // replaced: not when Plaid modifies the row, and not when Plaid replaces a
 // pending row with its posted one. Otherwise the row gets Plaid's category,
-// or none when Plaid sent none. Notes always stay.
+// or none when Plaid sent none. Notes always stay: a posted row takes the
+// pending row's notes only when the pending row had some.
 func (w *writer) categorize(ctx context.Context, row *models.Transaction, tx plaid.Transaction) error {
 	existing, exists := w.existing[tx.TransactionID]
 	if exists {
@@ -274,7 +275,10 @@ func (w *writer) categorize(ctx context.Context, row *models.Transaction, tx pla
 		return nil
 	}
 	if pending, ok := w.carried[tx.PendingTransactionID]; ok {
-		row.CategoryID, row.CategorySource, row.Notes = pending.CategoryID, models.CategorySourceManual, pending.Notes
+		row.CategoryID, row.CategorySource = pending.CategoryID, models.CategorySourceManual
+		if pending.Notes != nil {
+			row.Notes = pending.Notes
+		}
 
 		return nil
 	}

@@ -461,6 +461,39 @@ func TestPendingToPostedWithoutManualCategoryUsesPlaid(t *testing.T) {
 	}
 }
 
+func TestPendingToPostedKeepsPostedNotesWhenPendingHadNone(t *testing.T) {
+	client := tests.New(t)
+	item := newSyncItem(t, client)
+	posted := plaidTx{ID: "txn-posted", PendingID: "txn-pending", Primary: "FOOD_AND_DRINK", Detailed: "FOOD_AND_DRINK_COFFEE"}
+	fakeSync(client,
+		syncPage{Added: []plaidTx{{ID: "txn-pending", Pending: true}, posted}, Next: "cursor-1"}.answer(),
+		syncPage{Modified: []plaidTx{posted}, Removed: []string{"txn-pending"}, Next: "cursor-2"}.answer(),
+	)
+	syncNow(t, client, item)
+	pending := findTx(t, client, "txn-pending")
+	gifts := models.Category{UserGroupID: item.UserGroupID, Name: "Gifts", Kind: models.KindExpense}
+	if err := model.Create(client.Context(), &gifts); err != nil {
+		t.Fatal(err)
+	}
+	if err := model.Update(client.Context(), &pending, db.Values{"category_id": gifts.ID, "category_source": models.CategorySourceManual}); err != nil {
+		t.Fatal(err)
+	}
+	postedRow := findTx(t, client, "txn-posted")
+	if err := model.Update(client.Context(), &postedRow, db.Values{"notes": "split with Sam"}); err != nil {
+		t.Fatal(err)
+	}
+
+	syncNow(t, client, item)
+
+	tx := findTx(t, client, "txn-posted")
+	if tx.CategoryID == nil || *tx.CategoryID != gifts.ID {
+		t.Errorf("category = %v, want Gifts carried from the pending row", tx.CategoryID)
+	}
+	if tx.Notes == nil || *tx.Notes != "split with Sam" {
+		t.Errorf("notes = %v, want the posted row's own notes", tx.Notes)
+	}
+}
+
 func TestFirstSightCreatesCategoryTree(t *testing.T) {
 	client := tests.New(t)
 	item := newSyncItem(t, client)
