@@ -30,6 +30,8 @@ interface Item {
     environment: string;
     status: ItemStatus;
     update_status: string;
+    /** Advisory Plaid webhook code, such as PENDING_EXPIRATION; null when none. */
+    warning: string | null;
     last_synced_at: string | null;
     accounts: Account[];
 }
@@ -55,6 +57,17 @@ const updateStatuses: Record<string, string> = {
     NOT_READY: 'Preparing transactions',
     INITIAL_UPDATE_COMPLETE: 'Recent transactions imported; older history still loading',
     HISTORICAL_UPDATE_COMPLETE: 'Full history imported',
+};
+
+const renewSoon = {
+    label: 'Renew soon',
+    text: 'This connection will need to be renewed soon. Use Reconnect to keep it syncing.',
+};
+
+const warnings: Record<string, { label: string; text: string }> = {
+    PENDING_EXPIRATION: renewSoon,
+    PENDING_DISCONNECT: renewSoon,
+    USER_ACCOUNT_REVOKED: { label: 'Account revoked', text: "One account's access was revoked at the bank." },
 };
 
 const envNames: Record<string, string> = { sandbox: 'Sandbox', production: 'Production' };
@@ -183,6 +196,8 @@ function ItemCard({ item, appEnv, production, slots }: ItemCardProps) {
     // Its access token only works against the environment it was linked in.
     const otherEnv = item.environment !== appEnv;
     const status = statuses[item.status] ?? { label: item.status, tone: 'neutral' };
+    const warning = item.warning ? (warnings[item.warning] ?? { label: 'Warning', text: item.warning }) : null;
+    const canReconnect = item.status === 'login_required' || (item.status === 'active' && warning !== null);
     const path = `/plaid/items/${item.id}`;
 
     const sync = () => router.post(`${path}/sync`, {}, { preserveScroll: true });
@@ -204,6 +219,7 @@ function ItemCard({ item, appEnv, production, slots }: ItemCardProps) {
                     <div className="flex flex-wrap items-center gap-2">
                         <h2 className="truncate text-lg font-semibold">{item.institution_name}</h2>
                         <Badge tone={status.tone}>{status.label}</Badge>
+                        {warning && !removed && <Badge tone="info">{warning.label}</Badge>}
                         {otherEnv && <EnvBadge env={item.environment} />}
                     </div>
                     <p className="mt-1 text-sm text-muted">
@@ -211,6 +227,7 @@ function ItemCard({ item, appEnv, production, slots }: ItemCardProps) {
                         {' · '}
                         {updateStatuses[item.update_status] ?? item.update_status}
                     </p>
+                    {warning && !removed && <p className="mt-1 text-sm text-secondary">{warning.text}</p>}
                     {otherEnv && (
                         <p className="mt-1 text-sm text-muted">
                             Linked in {envNames[item.environment] ?? item.environment}. Switch PLAID_ENV to manage it.
@@ -220,7 +237,7 @@ function ItemCard({ item, appEnv, production, slots }: ItemCardProps) {
 
                 {!removed && !otherEnv && (
                     <div className="flex flex-wrap gap-2">
-                        {item.status === 'login_required' && (
+                        {canReconnect && (
                             <PlaidLinkButton
                                 tokenUrl={`${path}/link-token`}
                                 onSuccess={() => router.post(`${path}/reconnected`, {}, { preserveScroll: true })}

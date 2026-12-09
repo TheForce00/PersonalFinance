@@ -144,6 +144,22 @@ func assertItemState(t *testing.T, client *laraveltest.Client, item models.Plaid
 	}
 }
 
+func assertWarning(t *testing.T, client *laraveltest.Client, item models.PlaidItem, warning string) {
+	t.Helper()
+
+	got := reloadItem(t, client, item)
+	gotWarning := ""
+	if got.Warning != nil {
+		gotWarning = *got.Warning
+	}
+	if gotWarning != warning {
+		t.Errorf("warning = %q, want %q", gotWarning, warning)
+	}
+	if (got.WarningAt != nil) != (warning != "") {
+		t.Errorf("warning_at = %v, want it set only with a warning", got.WarningAt)
+	}
+}
+
 func TestWebhookRejectsMissingSignature(t *testing.T) {
 	client := tests.New(t)
 	key := webhookKey(t)
@@ -356,10 +372,84 @@ func TestPendingExpirationAndRevokedWebhooks(t *testing.T) {
 	sendWebhook(t, client, key, itemWebhookBody("PENDING_DISCONNECT", disconnecting.ItemID)).AssertOK()
 	sendWebhook(t, client, key, itemWebhookBody("USER_PERMISSION_REVOKED", revoked.ItemID)).AssertOK()
 
-	assertItemState(t, client, expiring, models.ItemActive, "PENDING_EXPIRATION")
-	assertItemState(t, client, disconnecting, models.ItemActive, "PENDING_DISCONNECT")
+	assertItemState(t, client, expiring, models.ItemActive, "")
+	assertWarning(t, client, expiring, "PENDING_EXPIRATION")
+	assertItemState(t, client, disconnecting, models.ItemActive, "")
+	assertWarning(t, client, disconnecting, "PENDING_DISCONNECT")
 	assertItemState(t, client, revoked, models.ItemError, "USER_PERMISSION_REVOKED")
+	assertWarning(t, client, revoked, "")
 	queued.AssertNothingPushed()
+}
+
+func TestUserAccountRevokedWebhookWarnsAndKeepsItemActive(t *testing.T) {
+	client := tests.New(t).FreezeSecond()
+	key := webhookKey(t)
+	fakeWebhookKey(t, client, key)
+	queued := queuetest.New(client)
+	item := webhookItem(t, client)
+
+	sendWebhook(t, client, key, itemWebhookBody("USER_ACCOUNT_REVOKED", item.ItemID)).AssertOK()
+
+	assertItemState(t, client, item, models.ItemActive, "")
+	assertWarning(t, client, item, "USER_ACCOUNT_REVOKED")
+	if got := reloadItem(t, client, item); got.WarningAt == nil || !got.WarningAt.Equal(client.Now()) {
+		t.Errorf("warning_at = %v, want %v", got.WarningAt, client.Now())
+	}
+	queued.AssertNothingPushed()
+}
+
+// Plaid sends PENDING_EXPIRATION about a week ahead, so the warning has to
+// outlast the syncs in between, which clear last_error.
+func TestWebhookWarningSurvivesSuccessfulSync(t *testing.T) {
+	client := tests.New(t)
+	key := webhookKey(t)
+	httpclienttest.New(client).
+		Respond(webhookKeyURL, webhookKeyAnswer(t, key, nil)).
+		Respond(syncURL, syncPage{Added: []plaidTx{coffee("tx-after-warning")}, Next: "c1"}.answer()).
+		PreventStrayRequests()
+	queuetest.New(client)
+	item := webhookItem(t, client)
+
+	sendWebhook(t, client, key, itemWebhookBody("PENDING_EXPIRATION", item.ItemID)).AssertOK()
+	syncNow(t, client, item)
+
+	synced := reloadItem(t, client, item)
+	if synced.LastSyncedAt == nil {
+		t.Fatal("the sync didn't run")
+	}
+	assertItemState(t, client, item, models.ItemActive, "")
+	assertWarning(t, client, item, "PENDING_EXPIRATION")
+}
+
+func TestAccountsPageShowsWebhookWarning(t *testing.T) {
+	client := tests.New(t)
+	owner, group := createOwner(t, client)
+	createItem(client, owner, group, func(i *models.PlaidItem) {
+		i.Warning = new("PENDING_EXPIRATION")
+		i.WarningAt = new(client.Now())
+	})
+
+	client.ActingAs(&owner).Get("/accounts").
+		AssertOK().
+		AssertProp("items.0.warning", "PENDING_EXPIRATION").
+		AssertProp("items.0.status", models.ItemActive)
+}
+
+func TestReconnectedClearsWebhookWarning(t *testing.T) {
+	client := tests.New(t)
+	owner, group := createOwner(t, client)
+	item := createItem(client, owner, group, func(i *models.PlaidItem) {
+		i.Warning = new("PENDING_DISCONNECT")
+		i.WarningAt = new(client.Now())
+	})
+	httpclienttest.New(client).PreventStrayRequests()
+	queued := queuetest.New(client)
+
+	client.ActingAs(&owner).Post("/plaid/items/"+item.ID.String()+"/reconnected", nil).AssertRedirect("/accounts")
+
+	assertItemState(t, client, item, models.ItemActive, "")
+	assertWarning(t, client, item, "")
+	queued.AssertPushed(func(job queuetest.Job[jobs.SyncItem]) bool { return job.Job.PlaidItemID == item.ID })
 }
 
 func TestLoginRepairedWebhookReactivatesItem(t *testing.T) {
@@ -371,11 +461,14 @@ func TestLoginRepairedWebhookReactivatesItem(t *testing.T) {
 	item := webhookItem(t, client, func(i *models.PlaidItem) {
 		i.Status = models.ItemLoginRequired
 		i.LastError = &lastError
+		i.Warning = new("PENDING_EXPIRATION")
+		i.WarningAt = new(client.Now())
 	})
 
 	sendWebhook(t, client, key, itemWebhookBody("LOGIN_REPAIRED", item.ItemID)).AssertOK()
 
 	assertItemState(t, client, item, models.ItemActive, "")
+	assertWarning(t, client, item, "")
 	queued.AssertPushed(func(job queuetest.Job[jobs.SyncItem]) bool { return job.Job.PlaidItemID == item.ID })
 }
 

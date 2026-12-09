@@ -13,4 +13,5 @@ var All = []db.Migration{
 	{Name: "2026_12_09_145027_create_accounts_table", Run: createAccountsTable},
 	{Name: "2026_12_09_145030_create_categories_table", Run: createCategoriesTable},
 	{Name: "2026_12_09_145033_create_transactions_table", Run: createTransactionsTable},
+	{Name: "2026_12_09_154038_add_warning_to_plaid_items_table", Run: addWarningToPlaidItemsTable},
 }

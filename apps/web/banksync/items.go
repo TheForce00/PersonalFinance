@@ -105,11 +105,12 @@ func Link(ctx context.Context, user *models.User, groupID uuid.UUID, publicToken
 // saveItem upserts item on its Plaid item_id. When the item_id belongs to
 // another group, the scoped read finds nothing and the transaction rolls the
 // upsert back, so the other group's item is never moved or overwritten.
+// Linking again clears the item's error and webhook warning.
 func saveItem(ctx context.Context, item models.PlaidItem) (models.PlaidItem, error) {
 	var saved models.PlaidItem
 	err := db.Transaction(ctx, func(ctx context.Context) error {
 		_, err := model.Upsert(ctx, []models.PlaidItem{item}, []string{"item_id"},
-			"access_token", "institution_id", "institution_name", "status", "last_error")
+			"access_token", "institution_id", "institution_name", "status", "last_error", "warning", "warning_at")
 		if err != nil {
 			return err
 		}

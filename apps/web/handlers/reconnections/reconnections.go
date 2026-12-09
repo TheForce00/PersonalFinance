@@ -33,7 +33,7 @@ func Store(r *web.Request) *web.Response {
 		return web.RedirectRoute("accounts")
 	}
 
-	if err := model.Update(r, &item, db.Values{"status": models.ItemActive, "last_error": nil}); err != nil {
+	if err := model.Update(r, &item, db.Values{"status": models.ItemActive, "last_error": nil, "warning": nil, "warning_at": nil}); err != nil {
 		return web.Fail(err)
 	}
 

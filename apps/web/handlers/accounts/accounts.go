@@ -24,6 +24,7 @@ type item struct {
 	Environment     string     `json:"environment"`
 	Status          string     `json:"status"`
 	UpdateStatus    string     `json:"update_status"`
+	Warning         *string    `json:"warning"`
 	LastSyncedAt    *time.Time `json:"last_synced_at"`
 	Accounts        []account  `json:"accounts"`
 }
@@ -111,6 +112,7 @@ func items(plaidItems []models.PlaidItem, plaidAccounts []models.Account) []item
 			Environment:     i.Environment,
 			Status:          i.Status,
 			UpdateStatus:    i.UpdateStatus,
+			Warning:         i.Warning,
 			LastSyncedAt:    i.LastSyncedAt,
 			Accounts:        append([]account{}, byItem[i.ID]...),
 		})

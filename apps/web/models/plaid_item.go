@@ -31,9 +31,13 @@ type PlaidItem struct {
 	UpdateStatus    string                  `json:"update_status" db:",default"`
 	Status          string                  `json:"status" db:",default"`
 	LastError       *string                 `json:"last_error"`
-	LastSyncedAt    *time.Time              `json:"last_synced_at"`
-	CreatedAt       time.Time               `json:"created_at"`
-	UpdatedAt       time.Time               `json:"updated_at"`
+	// Warning is an advisory Plaid webhook code, such as PENDING_EXPIRATION.
+	// Syncs leave it alone; reconnecting the item clears it.
+	Warning      *string    `json:"warning"`
+	WarningAt    *time.Time `json:"warning_at"`
+	LastSyncedAt *time.Time `json:"last_synced_at"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
 
 	UserGroup *UserGroup `json:"user_group,omitzero" model:"belongs_to"`
 	User      *User      `json:"user,omitzero" model:"belongs_to"`

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 	"go.laravel.com/queue"
@@ -107,16 +108,14 @@ func handle(ctx context.Context, item *models.PlaidItem, hook plaidWebhook) erro
 		}
 
 		return model.Update(ctx, item, db.Values{"status": status, "last_error": code})
-	case "ITEM/PENDING_EXPIRATION", "ITEM/PENDING_DISCONNECT":
-		// The item still works; the accounts page shows the warning.
-		return model.Update(ctx, item, db.Values{"last_error": hook.Code})
-	case "ITEM/USER_ACCOUNT_REVOKED":
-		// Only one account lost access; the item's other accounts still sync.
-		return model.Update(ctx, item, db.Values{"last_error": hook.Code})
+	case "ITEM/PENDING_EXPIRATION", "ITEM/PENDING_DISCONNECT", "ITEM/USER_ACCOUNT_REVOKED":
+		// Advisory: the item still syncs, so its status stays. The warning has
+		// its own column because every successful sync clears last_error.
+		return model.Update(ctx, item, db.Values{"warning": hook.Code, "warning_at": date.Now(ctx)})
 	case "ITEM/USER_PERMISSION_REVOKED":
 		return model.Update(ctx, item, db.Values{"status": models.ItemError, "last_error": hook.Code})
 	case "ITEM/LOGIN_REPAIRED":
-		if err := model.Update(ctx, item, db.Values{"status": models.ItemActive, "last_error": nil}); err != nil {
+		if err := model.Update(ctx, item, db.Values{"status": models.ItemActive, "last_error": nil, "warning": nil, "warning_at": nil}); err != nil {
 			return err
 		}
 

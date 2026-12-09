@@ -383,6 +383,22 @@ func TestStoreKeepsItemWhenAccountsCantBeLoaded(t *testing.T) {
 	queued.AssertPushed(func(job queuetest.Job[jobs.SyncItem]) bool { return job.Job.PlaidItemID == item.ID })
 }
 
+func TestRelinkingAnItemClearsItsWebhookWarning(t *testing.T) {
+	client := tests.New(t)
+	owner, group := createOwner(t, client)
+	item := createItem(client, owner, group, func(i *models.PlaidItem) {
+		i.ItemID = linkedItemID
+		i.Warning = new("PENDING_EXPIRATION")
+		i.WarningAt = new(client.Now())
+	})
+	fakeLink(client)
+	queuetest.New(client)
+
+	client.ActingAs(&owner).Post("/plaid/items", linkForm()).AssertRedirect("/accounts")
+
+	client.AssertDatabaseHas("plaid_items", db.Values{"id": item.ID, "warning": nil, "warning_at": nil})
+}
+
 func TestExchangeIsIdempotentOnItemID(t *testing.T) {
 	client := tests.New(t)
 	owner, _ := createOwner(t, client)
