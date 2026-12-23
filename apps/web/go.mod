@@ -6,7 +6,7 @@ ignore ./node_modules
 
 require (
 	github.com/golang-jwt/jwt/v5 v5.4.0
-	go.laravel.com v0.3.0
+	go.laravel.com v0.4.0
 )
 
 require (
